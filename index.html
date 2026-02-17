@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gravity Universe Simulator</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box
+        }
+
+        body {
+            background: #000;
+            font-family: 'Orbitron', sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh
+        }
+
+        canvas {
+            display: block;
+            cursor: crosshair
+        }
+
+        #ui {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            pointer-events: none;
+            z-index: 10
+        }
+
+        #top {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 15px;
+            flex-wrap: wrap
+        }
+
+        #top span {
+            color: rgba(255, 255, 255, .6);
+            font-size: 9px;
+            background: rgba(0, 0, 0, .5);
+            padding: 4px 10px;
+            border-radius: 10px
+        }
+
+        #tools {
+            position: fixed;
+            bottom: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 6px;
+            pointer-events: all;
+            z-index: 10
+        }
+
+        .tool {
+            font-size: 9px;
+            padding: 6px 12px;
+            background: rgba(255, 255, 255, .06);
+            border: 1px solid rgba(255, 255, 255, .15);
+            border-radius: 15px;
+            color: #fff;
+            cursor: pointer;
+            transition: all .2s
+        }
+
+        .tool:hover {
+            background: rgba(255, 255, 255, .12)
+        }
+
+        .tool.active {
+            border-color: #0ff;
+            background: rgba(0, 255, 255, .1);
+            color: #0ff
+        }
+
+        #help {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: rgba(255, 255, 255, .5);
+            font-size: 10px;
+            line-height: 2;
+            z-index: 10;
+            pointer-events: none;
+            transition: opacity 1s
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="game"></canvas>
+    <div id="ui">
+        <div id="top">
+            <span id="bodies">Bodies: 0</span>
+            <span id="info">🌌 Gravity Universe</span>
+            <span id="fps">FPS: 60</span>
+        </div>
+    </div>
+    <div id="tools">
+        <div class="tool active" onclick="setTool('star')">⭐ Star</div>
+        <div class="tool" onclick="setTool('planet')">🌍 Planet</div>
+        <div class="tool" onclick="setTool('asteroid')">☄️ Asteroid</div>
+        <div class="tool" onclick="setTool('blackhole')">🕳️ Black Hole</div>
+        <div class="tool" onclick="clear()">🗑️ Clear</div>
+        <div class="tool" onclick="toggleTrails()">〰️ Trails</div>
+        <div class="tool" onclick="addPreset()">🌀 Preset</div>
+    </div>
+    <div id="help">Click & drag to create bodies<br>Direction sets velocity · Hold longer for bigger bodies</div>
+    <script>
+        const C = document.getElementById('game'), ctx = C.getContext('2d');
+        let W, H; function resize() { W = C.width = innerWidth; H = C.height = innerHeight; }
+        resize(); window.addEventListener('resize', resize);
+
+        const G_CONST = .5;
+        let bodies = [], tool = 'star', showTrails = true, dragging = false, dragStart = { x: 0, y: 0 }, dragTime = 0;
+        let stars = []; for (let i = 0; i < 200; i++)stars.push({ x: Math.random() * 2000, y: Math.random() * 2000, s: Math.random() * 1.5 + .3, b: Math.random() * Math.PI * 2 });
+
+        const TYPES = {
+            star: { mass: 500, radius: 12, color: '#ffd700', glow: 'rgba(255,215,0,.3)', trail: '#ffd70040' },
+            planet: { mass: 50, radius: 6, color: '#4488ff', glow: 'rgba(68,136,255,.2)', trail: '#4488ff30' },
+            asteroid: { mass: 5, radius: 3, color: '#888', glow: 'rgba(136,136,136,.1)', trail: '#88888820' },
+            blackhole: { mass: 2000, radius: 15, color: '#222', glow: 'rgba(100,0,255,.4)', trail: '#6600ff20' }
+        };
+
+        function setTool(t) {
+            tool = t;
+            document.querySelectorAll('.tool').forEach(el => el.classList.remove('active'));
+            event.target.classList.add('active');
+        }
+        function clear() { bodies = []; }
+        function toggleTrails() { showTrails = !showTrails; if (!showTrails) { ctx.fillStyle = 'rgba(0,0,0,1)'; ctx.fillRect(0, 0, W, H); } }
+
+        function addPreset() {
+            // Solar system preset
+            const cx = W / 2, cy = H / 2;
+            bodies.push({ x: cx, y: cy, vx: 0, vy: 0, ...TYPES.star, trail: [] });
+            for (let i = 0; i < 5; i++) {
+                const dist = 80 + i * 60; const angle = Math.random() * Math.PI * 2;
+                const speed = Math.sqrt(G_CONST * 500 / dist);
+                bodies.push({
+                    x: cx + Math.cos(angle) * dist, y: cy + Math.sin(angle) * dist,
+                    vx: -Math.sin(angle) * speed, vy: Math.cos(angle) * speed, ...TYPES.planet,
+                    radius: 3 + Math.random() * 4, mass: 20 + Math.random() * 40,
+                    color: `hsl(${Math.random() * 360},70%,60%)`, trail: []
+                });
+            }
+        }
+
+        C.addEventListener('mousedown', e => {
+            dragging = true; dragStart = { x: e.clientX, y: e.clientY }; dragTime = Date.now();
+            document.getElementById('help').style.opacity = 0;
+        });
+        C.addEventListener('mouseup', e => {
+            if (!dragging) return; dragging = false;
+            const holdTime = Math.min(2000, Date.now() - dragTime);
+            const sizeMult = 1 + holdTime / 1000;
+            const t = TYPES[tool];
+            const vx = (dragStart.x - e.clientX) * .05, vy = (dragStart.y - e.clientY) * .05;
+            bodies.push({
+                x: dragStart.x, y: dragStart.y, vx, vy, mass: t.mass * sizeMult, radius: t.radius * Math.sqrt(sizeMult),
+                color: t.color, glow: t.glow, trailColor: t.trail, isBlackHole: tool === 'blackhole', trail: []
+            });
+        });
+        C.addEventListener('touchstart', e => {
+            e.preventDefault(); const t = e.touches[0]; dragging = true; dragStart = { x: t.clientX, y: t.clientY }; dragTime = Date.now();
+            document.getElementById('help').style.opacity = 0;
+        }, { passive: false });
+        C.addEventListener('touchend', e => {
+            e.preventDefault();
+            if (!dragging) return; dragging = false;
+            const touch = e.changedTouches[0];
+            const holdTime = Math.min(2000, Date.now() - dragTime);
+            const sizeMult = 1 + holdTime / 1000; const tp = TYPES[tool];
+            const vx = (dragStart.x - touch.clientX) * .05, vy = (dragStart.y - touch.clientY) * .05;
+            bodies.push({
+                x: dragStart.x, y: dragStart.y, vx, vy, mass: tp.mass * sizeMult, radius: tp.radius * Math.sqrt(sizeMult),
+                color: tp.color, glow: tp.glow, trailColor: tp.trail, isBlackHole: tool === 'blackhole', trail: []
+            });
+        }, { passive: false });
+
+        function update() {
+            // N-body gravity
+            for (let i = 0; i < bodies.length; i++) {
+                for (let j = i + 1; j < bodies.length; j++) {
+                    const a = bodies[i], b = bodies[j];
+                    const dx = b.x - a.x, dy = b.y - a.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy) + .1;
+                    // Collision
+                    if (dist < a.radius + b.radius) {
+                        // Merge
+                        if (a.mass >= b.mass) { a.mass += b.mass; a.radius = Math.sqrt(a.radius * a.radius + b.radius * b.radius); a.vx = (a.vx * a.mass + b.vx * b.mass) / (a.mass + b.mass); a.vy = (a.vy * a.mass + b.vy * b.mass) / (a.mass + b.mass); bodies.splice(j, 1); j--; }
+                        else { b.mass += a.mass; b.radius = Math.sqrt(a.radius * a.radius + b.radius * b.radius); b.vx = (a.vx * a.mass + b.vx * b.mass) / (a.mass + b.mass); b.vy = (a.vy * a.mass + b.vy * b.mass) / (a.mass + b.mass); bodies.splice(i, 1); i--; break; }
+                        continue;
+                    }
+                    const force = G_CONST * a.mass * b.mass / (dist * dist);
+                    const fx = force * dx / dist, fy = force * dy / dist;
+                    a.vx += fx / a.mass; a.vy += fy / a.mass;
+                    b.vx -= fx / b.mass; b.vy -= fy / b.mass;
+                }
+            }
+            bodies.forEach(b => {
+                b.x += b.vx; b.y += b.vy;
+                // Trail
+                if (showTrails) { b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 80) b.trail.shift(); }
+                // Wrap around edges
+                if (b.x < -100) b.x = W + 100; if (b.x > W + 100) b.x = -100;
+                if (b.y < -100) b.y = H + 100; if (b.y > H + 100) b.y = -100;
+            });
+            document.getElementById('bodies').textContent = 'Bodies: ' + bodies.length;
+        }
+
+        function render() {
+            if (showTrails) { ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(0, 0, W, H); }
+            else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+            // Stars
+            const t = Date.now() / 1000;
+            stars.forEach(s => {
+                ctx.fillStyle = `rgba(255,255,255,${(.3 + Math.sin(s.b + t) * .2).toFixed(2)})`;
+                ctx.fillRect(s.x % W, s.y % H, s.s, s.s);
+            });
+            // Trails
+            bodies.forEach(b => {
+                if (b.trail.length < 2) return;
+                ctx.strokeStyle = b.trailColor || 'rgba(255,255,255,.1)'; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(b.trail[0].x, b.trail[0].y);
+                for (let i = 1; i < b.trail.length; i++) { ctx.globalAlpha = i / b.trail.length; ctx.lineTo(b.trail[i].x, b.trail[i].y); }
+                ctx.stroke(); ctx.globalAlpha = 1;
+            });
+            // Bodies
+            bodies.forEach(b => {
+                // Glow
+                const grad = ctx.createRadialGradient(b.x, b.y, b.radius * .5, b.x, b.y, b.radius * 3);
+                grad.addColorStop(0, b.glow || 'rgba(255,255,255,.2)'); grad.addColorStop(1, 'transparent');
+                ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(b.x, b.y, b.radius * 3, 0, Math.PI * 2); ctx.fill();
+                // Body
+                if (b.isBlackHole) {
+                    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = '#60f'; ctx.lineWidth = 2;
+                    ctx.beginPath(); ctx.arc(b.x, b.y, b.radius + 3, 0, Math.PI * 2); ctx.stroke();
+                    // Accretion disk
+                    ctx.strokeStyle = 'rgba(100,0,255,.4)'; ctx.lineWidth = 1;
+                    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(b.x, b.y, b.radius * (2 + i), b.radius * .5, t + i, 0, Math.PI * 2); ctx.stroke(); }
+                } else {
+                    ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.fill();
+                    // Highlight
+                    ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.beginPath(); ctx.arc(b.x - b.radius * .3, b.y - b.radius * .3, b.radius * .3, 0, Math.PI * 2); ctx.fill();
+                }
+            });
+            // Drag preview
+            if (dragging) {
+                const holdTime = Math.min(2000, Date.now() - dragTime);
+                const sizeMult = 1 + holdTime / 1000;
+                const tp = TYPES[tool];
+                ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.arc(dragStart.x, dragStart.y, tp.radius * Math.sqrt(sizeMult), 0, Math.PI * 2); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,255,255,.1)'; ctx.fill();
+            }
+        }
+
+        let lastTime = 0, frameCount = 0, fps = 60;
+        function loop(now) {
+            frameCount++; if (now - lastTime >= 1000) { fps = frameCount; frameCount = 0; lastTime = now; document.getElementById('fps').textContent = 'FPS: ' + fps; }
+            update(); render(); requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+    </script>
+</body>
+
+</html>
